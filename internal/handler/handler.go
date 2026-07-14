@@ -74,11 +74,6 @@ func (h *Handler) ShortenURL(w http.ResponseWriter, r *http.Request) {
 	// Determine the short code
 	if req.Alias != "" {
 		shortCode = req.Alias
-		// We pass 0 as ID for custom aliases, it relies on the DB auto-incrementing the ID field
-		err := h.repo.Create(ctx, 0, req.URL, shortCode) // Note: Need to adjust Create if ID=0 is special, but sequence default handles it if we don't insert ID, or we fetch ID anyway.
-		// Actually, our repository.Create explicitly takes ID and inserts it. 
-		// If we pass 0, it inserts 0, which might conflict or skip sequence.
-		// Let's fetch next ID even for aliases to keep the sequence moving and avoid null/0 issues.
 		id, err := h.repo.NextID(ctx)
 		if err != nil {
 			h.writeJSON(w, http.StatusInternalServerError, ShortenResponse{Error: "failed to generate id"})
