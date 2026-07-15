@@ -14,7 +14,7 @@ type Config struct {
 func Load() *Config {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		dbURL = "postgres://urlshortener:urlshortener@localhost:5432/urlshortener?sslmode=disable"
+		dbURL = "postgres://urlshortener:urlshortener@localhost:5433/urlshortener?sslmode=disable"
 	}
 
 	port := os.Getenv("PORT")
