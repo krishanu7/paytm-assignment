@@ -33,12 +33,14 @@ func (m *MockRepository) NextID(ctx context.Context) (uint64, error) {
 	return id, nil
 }
 
-func (m *MockRepository) Create(ctx context.Context, id uint64, originalURL, shortCode string) error {
+func (m *MockRepository) Create(ctx context.Context, id uint64, originalURL, shortCode string, isCustom bool) error {
 	if _, exists := m.urlsByCode[shortCode]; exists {
 		return repository.ErrAlreadyExists
 	}
 	m.urlsByCode[shortCode] = originalURL
-	m.codesByURL[originalURL] = shortCode
+	if !isCustom {
+		m.codesByURL[originalURL] = shortCode
+	}
 	return nil
 }
 
@@ -106,7 +108,7 @@ func TestShortenURL(t *testing.T) {
 			
 			// Setup conflicting alias if needed
 			if tt.name == "Custom alias conflict" {
-				repo.Create(context.Background(), 99, "https://old.com", "goog")
+				repo.Create(context.Background(), 99, "https://old.com", "goog", true)
 			}
 
 			body, _ := json.Marshal(tt.requestBody)
@@ -134,8 +136,8 @@ func TestShortenURL(t *testing.T) {
 func TestRedirectURL(t *testing.T) {
 	repo := NewMockRepository()
 	// Pre-seed some data
-	repo.Create(context.Background(), 1, "https://example.com", "1")
-	repo.Create(context.Background(), 2, "https://google.com", "goog")
+	repo.Create(context.Background(), 1, "https://example.com", "1", false)
+	repo.Create(context.Background(), 2, "https://google.com", "goog", true)
 
 	h := NewHandler(repo, "http://localhost:8080")
 	r := chi.NewRouter()

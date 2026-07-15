@@ -9,13 +9,14 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("not found")
-	ErrAlreadyExists = errors.New("already exists")
+	ErrNotFound         = errors.New("not found")
+	ErrAlreadyExists    = errors.New("already exists")
+	ErrDuplicateAutoURL = errors.New("duplicate auto url detected")
 )
 
 type Repository interface {
 	NextID(ctx context.Context) (uint64, error)
-	Create(ctx context.Context, id uint64, originalURL, shortCode string) error
+	Create(ctx context.Context, id uint64, originalURL, shortCode string, isCustom bool) error
 	FindByCode(ctx context.Context, shortCode string) (string, error)
 	FindByURL(ctx context.Context, originalURL string) (string, error)
 }
@@ -34,18 +35,22 @@ func (r *PostgresRepository) NextID(ctx context.Context) (uint64, error) {
 	return id, err
 }
 
-func (r *PostgresRepository) Create(ctx context.Context, id uint64, originalURL, shortCode string) error {
+func (r *PostgresRepository) Create(ctx context.Context, id uint64, originalURL, shortCode string, isCustom bool) error {
 	query := `
-		INSERT INTO urls (id, original_url, short_code)
-		VALUES ($1, $2, $3)
+		INSERT INTO urls (id, original_url, short_code, is_custom_alias)
+		VALUES ($1, $2, $3, $4)
 	`
-	_, err := r.pool.Exec(ctx, query, id, originalURL, shortCode)
+	_, err := r.pool.Exec(ctx, query, id, originalURL, shortCode, isCustom)
 	if err != nil {
-		// Basic check for unique violation on short_code
-		// In pgx, we can cast the err to a pgconn.PgError to check the SQLState
-		// but string matching is simple enough for this scope without importing pgconn
-		if err.Error() != "" && (contains(err.Error(), "duplicate key") || contains(err.Error(), "23505")) {
-			return ErrAlreadyExists
+		errStr := err.Error()
+		if contains(errStr, "duplicate key") || contains(errStr, "23505") {
+			if contains(errStr, "idx_urls_short_code") {
+				return ErrAlreadyExists
+			}
+			if contains(errStr, "idx_urls_original_url_auto") {
+				return ErrDuplicateAutoURL
+			}
+			return ErrAlreadyExists // fallback
 		}
 		return err
 	}
@@ -66,7 +71,8 @@ func (r *PostgresRepository) FindByCode(ctx context.Context, shortCode string) (
 
 func (r *PostgresRepository) FindByURL(ctx context.Context, originalURL string) (string, error) {
 	var shortCode string
-	err := r.pool.QueryRow(ctx, "SELECT short_code FROM urls WHERE original_url = $1 LIMIT 1", originalURL).Scan(&shortCode)
+	// Only lookup auto-generated codes, custom aliases should be ignored here
+	err := r.pool.QueryRow(ctx, "SELECT short_code FROM urls WHERE original_url = $1 AND is_custom_alias = FALSE LIMIT 1", originalURL).Scan(&shortCode)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrNotFound
@@ -76,10 +82,7 @@ func (r *PostgresRepository) FindByURL(ctx context.Context, originalURL string) 
 	return shortCode, nil
 }
 
-// contains is a tiny helper to avoid importing "strings" just for this if not needed,
-// but since we probably use it, let's just do a manual check or import strings
 func contains(s, substr string) bool {
-	// A simple substring search
 	for i := 0; i <= len(s)-len(substr); i++ {
 		if s[i:i+len(substr)] == substr {
 			return true

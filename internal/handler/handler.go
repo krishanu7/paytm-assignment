@@ -79,7 +79,7 @@ func (h *Handler) ShortenURL(w http.ResponseWriter, r *http.Request) {
 			h.writeJSON(w, http.StatusInternalServerError, ShortenResponse{Error: "failed to generate id"})
 			return
 		}
-		err = h.repo.Create(ctx, id, req.URL, shortCode)
+		err = h.repo.Create(ctx, id, req.URL, shortCode, true)
 		if err != nil {
 			if errors.Is(err, repository.ErrAlreadyExists) {
 				h.writeJSON(w, http.StatusConflict, ShortenResponse{Error: "alias already exists"})
@@ -98,8 +98,17 @@ func (h *Handler) ShortenURL(w http.ResponseWriter, r *http.Request) {
 		}
 
 		shortCode = base62.Encode(id)
-		err = h.repo.Create(ctx, id, req.URL, shortCode)
+		err = h.repo.Create(ctx, id, req.URL, shortCode, false)
 		if err != nil {
+			if errors.Is(err, repository.ErrDuplicateAutoURL) {
+				// RACE CONDITION CAUGHT! Another goroutine/server successfully inserted it 
+				// between our FindByURL and Create calls. Let's fetch their generated code.
+				existingCode, findErr := h.repo.FindByURL(ctx, req.URL)
+				if findErr == nil {
+					h.writeJSON(w, http.StatusOK, ShortenResponse{ShortURL: h.baseURL + "/" + existingCode})
+					return
+				}
+			}
 			h.writeJSON(w, http.StatusInternalServerError, ShortenResponse{Error: "database error"})
 			return
 		}
