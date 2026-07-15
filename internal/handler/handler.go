@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/krishanu7/url-shortener/internal/cache"
 	"github.com/krishanu7/url-shortener/internal/repository"
 	"github.com/krishanu7/url-shortener/internal/validator"
 	"github.com/krishanu7/url-shortener/pkg/base62"
@@ -24,14 +25,15 @@ type ShortenResponse struct {
 
 type Handler struct {
 	repo    repository.Repository
+	cache   cache.Cache
 	baseURL string
 }
 
-func NewHandler(repo repository.Repository, baseURL string) *Handler {
-	// Ensure baseURL doesn't end with a slash for clean concatenation
+func NewHandler(repo repository.Repository, c cache.Cache, baseURL string) *Handler {
 	baseURL = strings.TrimRight(baseURL, "/")
 	return &Handler{
 		repo:    repo,
+		cache:   c,
 		baseURL: baseURL,
 	}
 }
@@ -55,11 +57,18 @@ func (h *Handler) ShortenURL(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	// If no alias is provided, check if the URL already exists
+	// 1. FAST PATH: Check Cache first
 	if req.Alias == "" {
+		if cachedCode, err := h.cache.GetShortCode(ctx, req.URL); err == nil {
+			h.writeJSON(w, http.StatusOK, ShortenResponse{ShortURL: h.baseURL + "/" + cachedCode})
+			return
+		}
+
+		// 2. Cache miss -> check Database
 		existingCode, err := h.repo.FindByURL(ctx, req.URL)
 		if err == nil {
-			// Found existing URL, return its code
+			// Found in DB, populate cache for next time
+			h.cache.Set(ctx, existingCode, req.URL)
 			h.writeJSON(w, http.StatusOK, ShortenResponse{ShortURL: h.baseURL + "/" + existingCode})
 			return
 		}
@@ -101,10 +110,9 @@ func (h *Handler) ShortenURL(w http.ResponseWriter, r *http.Request) {
 		err = h.repo.Create(ctx, id, req.URL, shortCode, false)
 		if err != nil {
 			if errors.Is(err, repository.ErrDuplicateAutoURL) {
-				// RACE CONDITION CAUGHT! Another goroutine/server successfully inserted it 
-				// between our FindByURL and Create calls. Let's fetch their generated code.
 				existingCode, findErr := h.repo.FindByURL(ctx, req.URL)
 				if findErr == nil {
+					h.cache.Set(ctx, existingCode, req.URL)
 					h.writeJSON(w, http.StatusOK, ShortenResponse{ShortURL: h.baseURL + "/" + existingCode})
 					return
 				}
@@ -113,6 +121,9 @@ func (h *Handler) ShortenURL(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	// Successfully generated and inserted new URL -> save to cache
+	h.cache.Set(ctx, shortCode, req.URL)
 
 	h.writeJSON(w, http.StatusOK, ShortenResponse{ShortURL: h.baseURL + "/" + shortCode})
 }
@@ -124,6 +135,13 @@ func (h *Handler) RedirectURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 1. FAST PATH: Check cache
+	if cachedURL, err := h.cache.GetOriginalURL(r.Context(), code); err == nil {
+		http.Redirect(w, r, cachedURL, http.StatusMovedPermanently)
+		return
+	}
+
+	// 2. Cache miss -> check Database
 	url, err := h.repo.FindByCode(r.Context(), code)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -133,6 +151,9 @@ func (h *Handler) RedirectURL(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
+
+	// Found in DB -> populate cache for next time
+	h.cache.Set(r.Context(), code, url)
 
 	http.Redirect(w, r, url, http.StatusMovedPermanently)
 }

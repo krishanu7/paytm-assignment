@@ -5,6 +5,7 @@ A production-ready URL Shortener built with Go 1.25, `chi` router, and PostgreSQ
 ## Features
 - **Base62 Encoding:** Short URL codes are generated using Base62 (0-9, A-Z, a-z) representation of sequence IDs.
 - **Custom Aliases:** Users can request custom short codes, which are validated for uniqueness.
+- **Redis Caching:** Accelerates reads and duplicate URL lookups using a lightning-fast Redis cache layer.
 - **Duplicate Detection:** If the same URL is submitted multiple times (without a custom alias), the system returns the existing short URL instead of creating a new entry.
 - **Race Condition Prevention:** Uses a Partial Unique Index (`is_custom_alias = FALSE`) to guarantee that concurrent requests shortening the exact same URL cannot generate duplicate auto-generated codes, while still allowing unlimited custom aliases for that URL.
 - **Atomic ID Generation:** Utilizes PostgreSQL named sequences to fetch IDs *before* inserting, avoiding the "insert-then-update" anti-pattern.
@@ -43,6 +44,7 @@ The server will start on port `8080` by default.
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASE_URL` | `postgres://urlshortener:urlshortener@localhost:5433/urlshortener?sslmode=disable` | Connection string for PostgreSQL |
+| `REDIS_URL` | `localhost:6379` | Address of the Redis cache server |
 | `PORT` | `8080` | Port for the HTTP server to listen on |
 | `BASE_URL` | `http://localhost:8080` | The prefix for generated short URLs in the JSON response |
 

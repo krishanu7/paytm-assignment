@@ -12,9 +12,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/krishanu7/url-shortener/internal/cache"
 	"github.com/krishanu7/url-shortener/internal/config"
 	"github.com/krishanu7/url-shortener/internal/handler"
 	"github.com/krishanu7/url-shortener/internal/repository"
+	"github.com/redis/go-redis/v9"
 )
 
 func main() {
@@ -36,9 +38,20 @@ func main() {
 
 	log.Println("Connected to PostgreSQL successfully")
 
-	// Setup Repository and Handlers
+	// Connect to Redis
+	rdb := redis.NewClient(&redis.Options{
+		Addr: cfg.RedisURL,
+	})
+	if err := rdb.Ping(ctx).Err(); err != nil {
+		log.Fatalf("Unable to connect to Redis: %v", err)
+	}
+	defer rdb.Close()
+	log.Println("Connected to Redis successfully")
+
+	// Setup Services
 	repo := repository.NewPostgresRepository(pool)
-	h := handler.NewHandler(repo, cfg.BaseURL)
+	redisCache := cache.NewRedisCache(rdb, 24*time.Hour)
+	h := handler.NewHandler(repo, redisCache, cfg.BaseURL)
 
 	// Setup Router
 	r := chi.NewRouter()

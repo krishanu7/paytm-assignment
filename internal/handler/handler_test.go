@@ -9,8 +9,38 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/krishanu7/url-shortener/internal/cache"
 	"github.com/krishanu7/url-shortener/internal/repository"
 )
+
+// MockCache implements cache.Cache for testing
+type MockCache struct {
+	data map[string]string
+}
+
+func NewMockCache() *MockCache {
+	return &MockCache{data: make(map[string]string)}
+}
+
+func (m *MockCache) GetShortCode(ctx context.Context, originalURL string) (string, error) {
+	if val, ok := m.data["url:"+originalURL]; ok {
+		return val, nil
+	}
+	return "", cache.ErrCacheMiss
+}
+
+func (m *MockCache) GetOriginalURL(ctx context.Context, shortCode string) (string, error) {
+	if val, ok := m.data["code:"+shortCode]; ok {
+		return val, nil
+	}
+	return "", cache.ErrCacheMiss
+}
+
+func (m *MockCache) Set(ctx context.Context, shortCode, originalURL string) error {
+	m.data["code:"+shortCode] = originalURL
+	m.data["url:"+originalURL] = shortCode
+	return nil
+}
 
 // MockRepository implements repository.Repository for testing
 type MockRepository struct {
@@ -100,9 +130,10 @@ func TestShortenURL(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Initialize fresh repo for each test to prevent state leakage
+			// Initialize fresh repo and cache for each test to prevent state leakage
 			repo := NewMockRepository()
-			h := NewHandler(repo, "http://localhost:8080")
+			mockCache := NewMockCache()
+			h := NewHandler(repo, mockCache, "http://localhost:8080")
 			r := chi.NewRouter()
 			h.RegisterRoutes(r)
 			
@@ -139,7 +170,8 @@ func TestRedirectURL(t *testing.T) {
 	repo.Create(context.Background(), 1, "https://example.com", "1", false)
 	repo.Create(context.Background(), 2, "https://google.com", "goog", true)
 
-	h := NewHandler(repo, "http://localhost:8080")
+	mockCache := NewMockCache()
+	h := NewHandler(repo, mockCache, "http://localhost:8080")
 	r := chi.NewRouter()
 	h.RegisterRoutes(r)
 

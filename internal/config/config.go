@@ -6,6 +6,7 @@ import (
 
 type Config struct {
 	DatabaseURL string
+	RedisURL    string
 	ServerPort  string
 	BaseURL     string
 }
@@ -22,6 +23,11 @@ func Load() *Config {
 		port = "8080"
 	}
 
+	redisURL := os.Getenv("REDIS_URL")
+	if redisURL == "" {
+		redisURL = "localhost:6379"
+	}
+
 	baseURL := os.Getenv("BASE_URL")
 	if baseURL == "" {
 		baseURL = "http://localhost:" + port
@@ -29,6 +35,7 @@ func Load() *Config {
 
 	return &Config{
 		DatabaseURL: dbURL,
+		RedisURL:    redisURL,
 		ServerPort:  port,
 		BaseURL:     baseURL,
 	}
